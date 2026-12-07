@@ -18,11 +18,10 @@ from templates import HABIT_TEMPLATES
 from tracker import HabitTracker
 
 
-# Button colours. The chart uses the stronger shade of the same three.
+# Button colours. The chart uses the stronger shade of the same two.
 _PERIOD_COLORS = {
     "daily": ("#d6e6fb", "#c3d9f5"),
     "weekly": ("#fde7c7", "#f6d7a8"),
-    "monthly": ("#d7f0df", "#bfe5cc"),
 }
 
 
@@ -30,8 +29,6 @@ def _period_words(periodicity: str) -> tuple[str, str, str]:
     """Words for a period: when it is, and the streak unit singular and plural."""
     if periodicity == "daily":
         return "today", "day", "days"
-    if periodicity == "monthly":
-        return "this month", "month", "months"
     return "this week", "week", "weeks"
 
 
@@ -134,13 +131,16 @@ class DashboardWindow(tk.Frame):
         tk.Button(toolbar, text="This week", width=12, command=self._open_chart).pack(
             side="left", padx=(16, 0)
         )
+        tk.Button(toolbar, text="Insights", width=12, command=self._open_insights).pack(
+            side="left", padx=(8, 0)
+        )
         tk.Button(toolbar, text="Export CSV", width=12, command=self._export).pack(
             side="left", padx=8
         )
         tk.Label(
             self,
             text=(
-                "Blue is daily, amber is weekly, green is monthly. "
+                "Blue is daily, amber is weekly. "
                 "Click a habit to add the minutes you spent."
             ),
             fg="#445066",
@@ -171,7 +171,7 @@ class DashboardWindow(tk.Frame):
         tk.Label(self, text="All activities", font=("Segoe UI", 11, "bold")).pack(anchor="w")
         self.totals_label = tk.Label(self, text="", fg="#445066", anchor="w")
         self.totals_label.pack(fill="x", pady=(2, 4))
-        columns = ("habit", "type", "today", "week", "month", "streak")
+        columns = ("habit", "type", "today", "week", "month", "streak", "longest")
         self.progress_table = ttk.Treeview(
             self, columns=columns, show="headings", height=6
         )
@@ -182,6 +182,7 @@ class DashboardWindow(tk.Frame):
             ("week", "This week", 90),
             ("month", "This month", 90),
             ("streak", "Streak", 90),
+            ("longest", "Longest streak", 110),
         )
         for column, title, width in headings:
             self.progress_table.heading(column, text=title)
@@ -259,6 +260,12 @@ class DashboardWindow(tk.Frame):
                 f"  ·  {month} min this month"
             )
         )
+        # The longest streak looks at the whole history. The tracker
+        # calculates it, so the table only shows the number.
+        longest = {
+            habit.id: streak
+            for habit, streak in self.app.tracker.longest_streaks_by_habit(self.user)
+        }
         for row in rows:
             _when, singular, plural = _period_words(row["periodicity"])
             unit = singular if row["streak"] == 1 else plural
@@ -272,6 +279,7 @@ class DashboardWindow(tk.Frame):
                     f"{row['week']} min",
                     f"{row['month']} min",
                     f"{row['streak']} {unit}",
+                    _streak_text(row["periodicity"], longest.get(row["habit_id"], 0)),
                 ),
             )
 
@@ -352,6 +360,14 @@ class DashboardWindow(tk.Frame):
         rows = self.app.tracker.weekly_minutes(self.user)
         ChartWindow(self, rows, Figure, FigureCanvasTkAgg, draw_weekly_bars)
 
+    def _open_insights(self) -> None:
+        """Open the window that explains how one activity is going.
+
+        The sentences come from the tracker, so this window does not query
+        SQLite and does not calculate anything itself.
+        """
+        InsightsWindow(self)
+
     def _export(self) -> None:
         """Ask for a path, then write this user's log as CSV."""
         path = filedialog.asksaveasfilename(
@@ -411,9 +427,6 @@ class CreateHabitDialog(tk.Toplevel):
         tk.Radiobutton(
             period_row, text="Weekly", variable=self.periodicity, value="weekly"
         ).pack(side="left")
-        tk.Radiobutton(
-            period_row, text="Monthly", variable=self.periodicity, value="monthly"
-        ).pack(side="left")
 
         tk.Button(frame, text="Add habit", command=self._create, width=12).pack(anchor="w")
 
@@ -465,7 +478,6 @@ class LogTimeDialog(tk.Toplevel):
         period = {
             "daily": "every day",
             "weekly": "every week",
-            "monthly": "every month",
         }[habit.periodicity]
         tk.Label(
             frame,
@@ -691,5 +703,80 @@ class ChartWindow(tk.Toplevel):
         canvas.get_tk_widget().pack(fill="both", expand=True, padx=8, pady=8)
         tk.Label(
             self,
-            text="Blue bars are daily, amber bars are weekly, green bars are monthly.",
+            text="Blue bars are daily, amber bars are weekly.",
         ).pack(anchor="w", padx=12, pady=(0, 8))
+
+
+class InsightsWindow(tk.Toplevel):
+    """Pick an activity to see its best point and what needs attention.
+
+    The comparison is this ISO week against last week. The sentences
+    come from the tracker, so this window does not calculate anything.
+
+    Arguments:
+        dashboard: Owner of the pop-up. Its ``app.tracker`` and ``user``
+            supply the insight.
+    """
+
+    def __init__(self, dashboard: DashboardWindow) -> None:
+        super().__init__(dashboard)
+        self.title("Insights")
+        self.resizable(False, False)
+        self.transient(dashboard.winfo_toplevel())
+        self._tracker: HabitTracker = dashboard.app.tracker
+        self._user = dashboard.user
+        self._habits = self._tracker.get_habits(self._user.id)
+
+        frame = tk.Frame(self, padx=16, pady=16)
+        frame.pack(fill="both", expand=True)
+        tk.Label(
+            frame,
+            text="Pick an activity to see how it went this week compared with last week.",
+            wraplength=460,
+            justify="left",
+        ).pack(anchor="w")
+        if not self._habits:
+            tk.Label(
+                frame, text="No habits yet. Create one and log some time first.", fg="#445066"
+            ).pack(anchor="w", pady=(8, 0))
+            tk.Button(frame, text="Close", width=10, command=self.destroy).pack(anchor="e", pady=(12, 0))
+            return
+
+        self._choice = ttk.Combobox(
+            frame, values=[habit.name for habit in self._habits], state="readonly", width=40
+        )
+        self._choice.current(0)
+        self._choice.pack(anchor="w", pady=(8, 4))
+        self._choice.bind("<<ComboboxSelected>>", self._show)
+        self._totals = tk.Label(frame, text="", fg="#445066")
+        self._totals.pack(anchor="w", pady=(0, 8))
+        self._best = self._card(frame, "Best point", "#e3f4e8")
+        self._worst = self._card(frame, "Needs attention", "#fdeccf")
+        tk.Button(frame, text="Close", width=10, command=self.destroy).pack(anchor="e", pady=(12, 0))
+        self._show()
+
+    def _card(self, parent: tk.Misc, title: str, color: str) -> tk.Label:
+        """A coloured box with a title. Returns the label that holds the sentence."""
+        box = tk.Frame(parent, bg=color, padx=12, pady=10)
+        box.pack(fill="x", pady=(0, 8))
+        tk.Label(box, text=title, bg=color, font=("Segoe UI", 10, "bold")).pack(anchor="w")
+        body = tk.Label(box, text="", bg=color, wraplength=440, justify="left", anchor="w")
+        body.pack(anchor="w", pady=(4, 0))
+        return body
+
+    def _show(self, _event: object = None) -> None:
+        """Load the insight for the chosen activity and show it."""
+        habit = self._habits[self._choice.current()]
+        insight = self._tracker.activity_insight(self._user, habit.id)
+        self._totals.config(
+            text=f"This week: {insight['this_week']} min  ·  Last week: {insight['last_week']} min"
+        )
+        self._best.config(text=insight["best"])
+        self._worst.config(text=insight["worst"])
+
+
+def _streak_text(periodicity: str, streak: int) -> str:
+    """``1 day``, ``3 days``, ``1 week`` or ``4 weeks``."""
+    _when, singular, plural = _period_words(periodicity)
+    return f"{streak} {singular if streak == 1 else plural}"
+

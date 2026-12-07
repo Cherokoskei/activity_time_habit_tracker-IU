@@ -90,20 +90,23 @@ def test_duplicate_email_is_rejected(db: Database) -> None:
         )
 
 
-def test_invalid_periodicity_is_rejected(db: Database, test_user: dict) -> None:
+@pytest.mark.parametrize("periodicity", ["yearly", "monthly"])
+def test_invalid_periodicity_is_rejected(
+    db: Database, test_user: dict, periodicity: str
+) -> None:
     with pytest.raises(sqlite3.IntegrityError):
         db.insert(
             "habits",
             {
                 "user_id": test_user["id"],
                 "name": "Reading",
-                "periodicity": "yearly",
+                "periodicity": periodicity,
                 "created_at": "2026-01-05T08:00:00",
             },
         )
 
 
-def test_older_database_gains_monthly_habits(tmp_path: Path) -> None:
+def test_database_that_allowed_monthly_habits_drops_that_period(tmp_path: Path) -> None:
     path = tmp_path / "old.db"
     connection = sqlite3.connect(path)
     connection.executescript(
@@ -118,7 +121,7 @@ def test_older_database_gains_monthly_habits(tmp_path: Path) -> None:
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
             name TEXT NOT NULL,
-            periodicity TEXT NOT NULL CHECK (periodicity IN ('daily', 'weekly')),
+            periodicity TEXT NOT NULL CHECK (periodicity IN ('daily', 'weekly', 'monthly')),
             created_at TEXT NOT NULL,
             is_active INTEGER NOT NULL DEFAULT 1
         );
@@ -141,6 +144,12 @@ def test_older_database_gains_monthly_habits(tmp_path: Path) -> None:
     )
     connection.execute(
         """
+        INSERT INTO habits (user_id, name, periodicity, created_at)
+        VALUES (1, 'Budget', 'monthly', '2026-01-05T08:00:00')
+        """
+    )
+    connection.execute(
+        """
         INSERT INTO completions (habit_id, minutes_spent, timestamp)
         VALUES (1, 20, '2026-01-05T10:00:00')
         """
@@ -151,17 +160,25 @@ def test_older_database_gains_monthly_habits(tmp_path: Path) -> None:
     database = Database(str(path))
     try:
         database.create_tables()
-        database.insert(
-            "habits",
-            {
-                "user_id": 1,
-                "name": "Budget",
-                "periodicity": "monthly",
-                "created_at": "2026-01-05T08:00:00",
-            },
+        habits = database.query(
+            "SELECT name, periodicity FROM habits ORDER BY id"
         )
+        assert [tuple(row) for row in habits] == [
+            ("Exercise", "daily"),
+            ("Budget", "weekly"),
+        ]
         kept = database.query("SELECT minutes_spent FROM completions WHERE habit_id = 1")
         assert kept[0]["minutes_spent"] == 20
+        with pytest.raises(sqlite3.IntegrityError):
+            database.insert(
+                "habits",
+                {
+                    "user_id": 1,
+                    "name": "Rent",
+                    "periodicity": "monthly",
+                    "created_at": "2026-01-05T08:00:00",
+                },
+            )
     finally:
         database.close()
 

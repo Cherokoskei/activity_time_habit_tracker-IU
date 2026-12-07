@@ -9,10 +9,9 @@ chart needs. The rest of the app still runs on the standard library.
 from matplotlib.figure import Figure
 
 # Same colours as the habit buttons, so the chart and the dashboard
-# describe daily, weekly and monthly the same way.
+# describe daily and weekly the same way.
 _DAILY_BAR = "#7eabe8"
 _WEEKLY_BAR = "#f0b45a"
-_MONTHLY_BAR = "#7dcea0"
 
 
 def draw_weekly_bars(figure: Figure, rows: list[dict]) -> None:
@@ -47,6 +46,4 @@ def _bar_color(periodicity: str) -> str:
     """Bar colour for one habit period."""
     if periodicity == "daily":
         return _DAILY_BAR
-    if periodicity == "monthly":
-        return _MONTHLY_BAR
     return _WEEKLY_BAR

@@ -31,19 +31,20 @@ class User:
 
 
 # The only periods a habit can use. The database CHECK constraint lists
-# the same three values.
-PERIODS = ("daily", "weekly", "monthly")
+# the same two values. The progress table's month column is a window
+# over these habits, not a third period.
+PERIODS = ("daily", "weekly")
 
 
 class Habit:
-    """One activity the user tracks, daily, weekly or monthly.
+    """One activity the user tracks, daily or weekly.
 
     Attributes:
         id: Database id, or None before the row is saved.
         user_id: Owner of the habit. Accounts are private, so every
             habit row remembers which user created it.
         name: Label shown on the habit button.
-        periodicity: ``"daily"``, ``"weekly"`` or ``"monthly"``.
+        periodicity: ``"daily"`` or ``"weekly"``.
         created_at: ISO timestamp set when the habit is created.
         is_active: False when the habit should be hidden. Deleting a
             habit removes the row instead of using this flag.
@@ -168,14 +169,14 @@ def _clean_name(name: object) -> str:
 
 
 def _clean_periodicity(periodicity: object) -> str:
-    """Return ``daily``, ``weekly`` or ``monthly``.
+    """Return ``daily`` or ``weekly``.
 
     The check is the same rule as the database CHECK constraint, so a
     bad value fails in the logic layer with a clear message before SQL runs.
     """
     if not isinstance(periodicity, str):
-        raise ValueError("Periodicity must be 'daily', 'weekly' or 'monthly'.")
+        raise ValueError("Periodicity must be 'daily' or 'weekly'.")
     cleaned = periodicity.strip().lower()
     if cleaned not in PERIODS:
-        raise ValueError("Periodicity must be 'daily', 'weekly' or 'monthly'.")
+        raise ValueError("Periodicity must be 'daily' or 'weekly'.")
     return cleaned

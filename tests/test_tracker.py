@@ -123,10 +123,11 @@ def test_deleting_a_habit_removes_its_completions(db, test_user) -> None:
     assert tracker.get_habits(test_user["id"]) == []
 
 
-def test_invalid_periodicity_is_rejected(db, test_user) -> None:
+@pytest.mark.parametrize("periodicity", ["yearly", "monthly"])
+def test_invalid_periodicity_is_rejected(db, test_user, periodicity: str) -> None:
     tracker = HabitTracker(db)
     with pytest.raises(ValueError):
-        tracker.create_habit(test_user["id"], "Reading", "yearly")
+        tracker.create_habit(test_user["id"], "Reading", periodicity)
 
 
 def test_user_cannot_change_another_users_habit(db) -> None:

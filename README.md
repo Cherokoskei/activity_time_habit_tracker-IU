@@ -16,6 +16,7 @@ The application is meant to be easy to use, store data locally, and make progres
 - Track daily activities with time-based records
 - Track weekly activities separately from daily routines
 - View progress over time for each habit
+- See each habit's longest streak in the table, and get a best point and a point to improve for any activity
 - Keep personal data stored locally on the machine
 - Make the app simple enough for everyday use
 - Keep the project structure clean and easy to test or extend
@@ -60,9 +61,50 @@ Data is stored in `habits.db` in this folder. The next time you log in, the same
 4. **Log time.** Click a habit button, enter minutes, and choose Log time. Logging again in the same day or week adds another entry. Each entry is stamped when it is saved. To correct an entry, select it, enter the new minutes, and choose Update selected.
 5. **Edit.** Rename the habit, or select one time entry and save a corrected number of minutes. Only the habit you selected is changed.
 6. **Delete.** Choose the habit. The app asks you to confirm, then removes that habit and its time records.
-7. **Progress.** The panel under the buttons shows, for each habit, the minutes in the current period (today for a daily habit, this ISO week for a weekly habit) and the current streak. A missed day or week sets the streak back to zero.
+7. **Progress.** The panel under the buttons shows, for each habit, the minutes in the current period (today for a daily habit, this ISO week for a weekly habit) and the current streak. A missed day or week sets the streak back to zero. The All activities table also shows each habit's longest streak over its whole history, which does not drop after a miss.
 8. **Chart.** Opens a bar chart of minutes logged in the current ISO week, for every habit. Daily and weekly habits share that week so the bars can be compared. Blue bars are daily habits and amber bars are weekly habits.
 9. **Export.** Saves this account's habits and time entries to a CSV file you choose. The file does not contain the password. Another account's habits are not included.
+10. **Insights.** Pick an activity to see how it went this week compared with last week. The window shows the minutes for both weeks, a best point (for example `You spent 55 min more on Cooking this week than last week`) and a point that needs attention. For a daily habit that is the number of days missed this week so far, for a weekly habit it is a missed week, and the advice is to review your routine for that activity. Today is never counted as missed, and days before the habit was created are not counted.
+
+## Analytics
+
+The analytics functions are in `analytics_functions.py`. They are written in a functional style: each one is a pure function that takes lists of `Habit` and `Completion` objects and returns a new result. They do not open the database, read the clock, print anything or change the lists you pass in, so the same input always gives the same answer. The `Analytics` class loads the rows from SQLite and passes them in, and the dashboard reads the results through `HabitTracker`.
+
+| Function | What it returns |
+| --- | --- |
+| `list_habits(habits)` | The currently tracked (active) habits, earliest created first |
+| `habits_by_periodicity(habits, "daily")` | All habits that are daily, or all that are weekly |
+| `longest_streak(habit, completions)` | The longest run of consecutive periods for one habit |
+| `longest_streak_all(habits, completions)` | The habit with the longest streak and its length, or `None` |
+| `longest_streaks_by_habit(habits, completions)` | Every habit with its longest streak, longest first |
+| `struggled_habits(habits, completions, year, month)` | `(habit, missed, total)` for a month, most missed first |
+| `activity_facts(habit, completions, reference)` | This week and last week in minutes, missed days or weeks, and the busiest day, for one habit |
+| `insight_messages(habit, facts)` | The best point and the point that needs attention, as two sentences |
+
+How the numbers are counted:
+
+- A daily streak counts consecutive days. A weekly streak counts consecutive ISO weeks. Two entries in the same day or week count once, and a missed period ends the run. A week that crosses 1 January stays one week.
+- The longest streak looks at the whole history, so it does not drop after a miss. The streak on the dashboard is the current streak and stops at the first gap.
+- For `struggled_habits`, a daily habit has one period per day of the month. A weekly habit has one period per ISO week that starts on a Monday inside the month. Periods before the habit was created are not counted.
+- A `reference` date limits which entries count. Leaving it out means the whole history. The functions never use today's date themselves.
+
+Example in Python:
+
+```python
+from analytics_functions import longest_streak_all, struggled_habits
+
+best = longest_streak_all(habits, completions)               # (habit, streak) or None
+rows = struggled_habits(habits, completions, 2026, 1)        # January 2026
+```
+
+Through the tracker, with a logged-in `user`:
+
+```python
+tracker.longest_streak_all(user)
+tracker.habits_by_periodicity(user, "weekly")
+tracker.struggled_last_month(user)
+tracker.activity_insight(user, habit_id)   # best point and point to improve
+```
 
 ## Tests
 
@@ -96,6 +138,8 @@ activity_time_habit_tracker-IU/
 ├── auth.py                 # sign up and log in
 ├── tracker.py              # create, edit, delete, log time
 ├── analytics.py            # totals, streaks, summary, weekly minutes
+├── analytics_functions.py  # pure functions: longest streaks, habits by period, missed periods
+├── periods.py              # shared day and ISO-week helpers
 ├── charts.py               # draws the weekly bar chart
 ├── templates.py            # the seven predefined habits
 ├── gui/

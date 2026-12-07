@@ -4,18 +4,26 @@ A daily period is one calendar date. A weekly period is an ISO week
 (``date.isocalendar()``), which has its own year. Week 1 of a year can
 start in December of the previous calendar year, so week numbers are
 never subtracted by hand. The previous week is found by going back
-seven days and reading ``isocalendar()`` again. A monthly period is one
-calendar month. The previous month is the month of the last day before
-the first of this month, so January steps back to December.
+seven days and reading ``isocalendar()`` again.
+
+Habits are only daily or weekly. The progress table still has a month
+column, so totals can also be summed over one calendar month. That
+month is a window, not a habit period, and it has no streak of its own.
 
 The reference date defaults to today. Tests pass a fixed date so the
 result does not change depending on when the suite runs.
+
+Longest streaks, habits by period and the hardest month are calculated
+by the pure functions in ``analytics_functions``. The methods here load
+the rows from the database and pass them in.
 """
 
 from datetime import date, datetime, timedelta
 
+import analytics_functions as functions
 from database import Database
-from models import PERIODS, Habit, User
+from models import Completion, Habit, User
+from periods import _clean_period, _logged_date, _period_key, _previous_period
 
 
 class Analytics:
@@ -40,7 +48,7 @@ class Analytics:
             habit: Habit whose completions are summed. Needs an id.
             period: ``"daily"`` (that calendar date), ``"weekly"``
                 (the ISO week that contains the reference date) or
-                ``"monthly"`` (that calendar month).
+                ``"monthly"`` (that calendar month, for the progress table).
             reference: The date the period is taken from. Defaults to today.
 
         Returns:
@@ -64,11 +72,10 @@ class Analytics:
     def streak(self, habit: Habit, reference: date | None = None) -> int:
         """Consecutive successful periods ending at the reference period.
 
-        Daily habits count days. Weekly habits count ISO weeks. Monthly
-        habits count calendar months. The current period has to contain
-        at least one completion; if it was missed, the streak is 0. A
-        gap further back stops the count as well. Two completions in
-        one period count as a single period.
+        Daily habits count days. Weekly habits count ISO weeks. The
+        current period has to contain at least one completion; if it
+        was missed, the streak is 0. A gap further back stops the count
+        as well. Two completions in one period count as a single period.
 
         Arguments:
             habit: Habit to measure. Periodicity selects days or weeks.
@@ -109,8 +116,7 @@ class Analytics:
             One dictionary per habit, in id order, with ``habit_id``,
             ``name``, ``periodicity``, ``total_time`` (current period)
             and ``streak``. The current period follows the habit:
-            today for a daily habit, this ISO week for a weekly habit,
-            this calendar month for a monthly habit.
+            today for a daily habit, this ISO week for a weekly habit.
 
         Raises:
             ValueError: If the user has not been saved.
@@ -132,9 +138,9 @@ class Analytics:
         """Minutes for every habit on the same three periods.
 
         ``summary`` follows each habit's own period, so a daily habit
-        shows today while a monthly habit shows the whole month. This
-        report uses today, this ISO week and this calendar month for
-        every habit, which is what a single progress table needs.
+        shows today and a weekly habit shows this ISO week. This report
+        uses today, this ISO week and this calendar month for every
+        habit, which is what a single progress table needs.
 
         Arguments:
             user: Account whose habits are listed. Needs an id.
@@ -166,10 +172,9 @@ class Analytics:
     def weekly_minutes(self, user: User, reference: date | None = None) -> list[dict]:
         """Minutes each habit logged in the ISO week of ``reference``.
 
-        Daily, weekly and monthly habits are all measured over that same
-        week. ``summary`` still uses each habit's own period (today, this
-        week, or this month). The chart needs one shared week so the bars
-        can be compared.
+        Daily and weekly habits are both measured over that same week.
+        ``summary`` still uses each habit's own period (today or this
+        week). The chart needs one shared week so the bars can be compared.
 
         Arguments:
             user: Account whose habits are included. Needs an id.
@@ -197,9 +202,9 @@ class Analytics:
         """Habits with no minutes in the ISO week of ``reference``.
 
         A habit counts as lacking for the week when nothing was logged
-        between Monday and Sunday, whatever its own period is. A monthly
-        habit that was logged in the month but not in this week is still
-        listed here.
+        between Monday and Sunday, whatever its own period is. Time
+        logged earlier in the month but not in this week still counts
+        as lacking.
 
         Arguments:
             user: Account whose habits are checked. Needs an id.
@@ -212,6 +217,158 @@ class Analytics:
             ValueError: If the user has not been saved.
         """
         return [row for row in self.weekly_minutes(user, reference) if row["minutes"] == 0]
+
+    def list_habits(self, user: User) -> list[Habit]:
+        """Currently tracked habits, earliest created first.
+
+        Arguments:
+            user: Account whose habits are listed. Needs an id.
+
+        Returns:
+            A new list. See ``analytics_functions.list_habits``.
+
+        Raises:
+            ValueError: If the user has not been saved.
+        """
+        return functions.list_habits(self._habits_for(user))
+
+    def habits_by_periodicity(self, user: User, periodicity: str) -> list[Habit]:
+        """Habits of one user that share a periodicity.
+
+        Arguments:
+            user: Account whose habits are listed. Needs an id.
+            periodicity: ``"daily"`` or ``"weekly"``.
+
+        Returns:
+            A new list of the matching habits.
+
+        Raises:
+            ValueError: If the periodicity is not daily or weekly, or the
+                user has not been saved.
+        """
+        return functions.habits_by_periodicity(self._habits_for(user), periodicity)
+
+    def longest_streak(self, habit: Habit, reference: date | None = None) -> int:
+        """Longest run of consecutive periods for one saved habit.
+
+        ``streak`` stops at the first gap before the reference date. This
+        keeps the longest run in the whole history, so it never drops
+        after a miss.
+
+        Arguments:
+            habit: Saved habit to measure.
+            reference: Last date that may count. ``None`` uses the
+                whole history.
+
+        Returns:
+            How many periods are in the longest run. Zero for no entries.
+
+        Raises:
+            ValueError: If the habit has not been saved.
+        """
+        completions = [Completion.from_row(row) for row in self._completion_history(habit)]
+        return functions.longest_streak(habit, completions, reference)
+
+    def longest_streak_all(
+        self,
+        user: User,
+        reference: date | None = None,
+    ) -> tuple[Habit, int] | None:
+        """The user's habit with the longest streak, and that length.
+
+        Arguments:
+            user: Account whose habits are compared. Needs an id.
+            reference: Last date that may count. ``None`` uses the
+                whole history.
+
+        Returns:
+            ``(habit, streak)``, or ``None`` when the user has no habits.
+
+        Raises:
+            ValueError: If the user has not been saved.
+        """
+        habits = self._habits_for(user)
+        return functions.longest_streak_all(habits, self._completions_for(habits), reference)
+
+    def longest_streaks_by_habit(
+        self,
+        user: User,
+        reference: date | None = None,
+    ) -> list[tuple[Habit, int]]:
+        """Every habit of the user with its longest streak, longest first.
+
+        Arguments:
+            user: Account whose habits are measured. Needs an id.
+            reference: Last date that may count. ``None`` uses the
+                whole history.
+
+        Returns:
+            ``(habit, streak)`` rows, longest first.
+
+        Raises:
+            ValueError: If the user has not been saved.
+        """
+        habits = self._habits_for(user)
+        return functions.longest_streaks_by_habit(
+            habits, self._completions_for(habits), reference
+        )
+
+    def struggled_last_month(
+        self,
+        user: User,
+        reference: date | None = None,
+    ) -> list[tuple[Habit, int, int]]:
+        """Habits with the most missed periods in the previous calendar month.
+
+        Arguments:
+            user: Account whose habits are scored. Needs an id.
+            reference: Date treated as today. The month before it is
+                scored. Defaults to today.
+
+        Returns:
+            ``(habit, missed_periods, total_periods)``, most missed first.
+            See ``analytics_functions.struggled_habits``.
+
+        Raises:
+            ValueError: If the user has not been saved.
+        """
+        today = _as_date(reference)
+        # Day 1 of this month, minus one day, is the last day of last
+        # month. That is also correct in January (it gives December).
+        last_month = today.replace(day=1) - timedelta(days=1)
+        habits = self._habits_for(user)
+        return functions.struggled_habits(
+            habits, self._completions_for(habits), last_month.year, last_month.month
+        )
+
+    def activity_insight(self, habit: Habit, reference: date | None = None) -> dict:
+        """Best point and weak point of one habit, this week against last week.
+
+        Arguments:
+            habit: Saved habit to look at.
+            reference: Date treated as today. Defaults to today.
+
+        Returns:
+            A dictionary with ``habit_id``, ``name``, ``periodicity``,
+            ``this_week`` and ``last_week`` (minutes), and the two
+            sentences ``best`` and ``worst``.
+
+        Raises:
+            ValueError: If the habit has not been saved.
+        """
+        today = _as_date(reference)
+        completions = [Completion.from_row(row) for row in self._completion_history(habit)]
+        facts = functions.activity_facts(habit, completions, today)
+        best, worst = functions.insight_messages(habit, facts)
+        return {
+            "habit_id": habit.id,
+            "name": habit.name,
+            "periodicity": habit.periodicity,
+            "this_week": facts["this_week"],
+            "last_week": facts["last_week"],
+            "best": best,
+            "worst": worst,
+        }
 
     def _habits_for(self, user: User) -> list[Habit]:
         """Active habits owned by ``user``, oldest first."""
@@ -242,6 +399,36 @@ class Analytics:
             (habit.id,),
         )
 
+    def _completion_history(self, habit: Habit) -> list:
+        """Completion rows with the habit id, for the pure functions."""
+        if habit.id is None:
+            raise ValueError("Habit has not been saved.")
+        return self._database.query(
+            """
+            SELECT id, habit_id, minutes_spent, timestamp
+            FROM completions
+            WHERE habit_id = ?
+            ORDER BY timestamp, id
+            """,
+            (habit.id,),
+        )
+
+    def _completions_for(self, habits: list[Habit]) -> list[Completion]:
+        """Every completion of the given habits, loaded in one query."""
+        if not habits:
+            return []
+        marks = ", ".join("?" for _ in habits)
+        rows = self._database.query(
+            f"""
+            SELECT id, habit_id, minutes_spent, timestamp
+            FROM completions
+            WHERE habit_id IN ({marks})
+            ORDER BY timestamp, id
+            """,
+            tuple(habit.id for habit in habits),
+        )
+        return [Completion.from_row(row) for row in rows]
+
 
 def _as_date(reference: date | None) -> date:
     """Use today when the caller does not pass a date.
@@ -256,46 +443,3 @@ def _as_date(reference: date | None) -> date:
     if isinstance(reference, date):
         return reference
     raise ValueError("Reference must be a date.")
-
-
-def _clean_period(period: object) -> str:
-    """Return ``daily``, ``weekly`` or ``monthly``."""
-    if not isinstance(period, str):
-        raise ValueError("Period must be 'daily', 'weekly' or 'monthly'.")
-    cleaned = period.strip().lower()
-    if cleaned not in PERIODS:
-        raise ValueError("Period must be 'daily', 'weekly' or 'monthly'.")
-    return cleaned
-
-
-def _logged_date(timestamp: str) -> date:
-    """Calendar date of an ISO timestamp stored on a completion."""
-    return datetime.fromisoformat(timestamp).date()
-
-
-def _period_key(day: date, period: str) -> tuple[int, ...]:
-    """Identity of the period that contains ``day``.
-
-    Weekly keys use the ISO year, not the calendar year. Otherwise the
-    last days of December would be grouped with the wrong week.
-    """
-    if period == "daily":
-        return (day.toordinal(),)
-    if period == "monthly":
-        return (day.year, day.month)
-    iso = day.isocalendar()
-    return (iso.year, iso.week)
-
-
-def _previous_period(day: date, period: str) -> date:
-    """The date one period before ``day``, staying inside that period's key.
-
-    A month is not a fixed number of days. Subtracting 30 days from 31
-    March lands in March again, so the previous month is found from the
-    day before the first of this month.
-    """
-    if period == "daily":
-        return day - timedelta(days=1)
-    if period == "weekly":
-        return day - timedelta(days=7)
-    return day.replace(day=1) - timedelta(days=1)

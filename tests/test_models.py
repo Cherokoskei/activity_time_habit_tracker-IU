@@ -37,12 +37,7 @@ def test_empty_habit_name_is_rejected(name: str) -> None:
         habit.rename(name)
 
 
-def test_monthly_periodicity_is_accepted() -> None:
-    habit = Habit("Budget", " Monthly ", "2026-01-05T08:00:00")
-    assert habit.periodicity == "monthly"
-
-
-@pytest.mark.parametrize("periodicity", ["yearly", "", "hourly"])
+@pytest.mark.parametrize("periodicity", ["yearly", "", "hourly", "monthly", " Monthly "])
 def test_invalid_periodicity_is_rejected(periodicity: str) -> None:
     with pytest.raises(ValueError):
         Habit("Reading", periodicity, "2026-01-05T08:00:00")

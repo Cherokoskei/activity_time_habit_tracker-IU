@@ -88,7 +88,7 @@ class Database:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 name TEXT NOT NULL,
-                periodicity TEXT NOT NULL CHECK (periodicity IN ('daily', 'weekly', 'monthly')),
+                periodicity TEXT NOT NULL CHECK (periodicity IN ('daily', 'weekly')),
                 created_at TEXT NOT NULL,
                 is_active INTEGER NOT NULL DEFAULT 1
             );
@@ -102,31 +102,35 @@ class Database:
             """
         )
         conn.commit()
-        self._allow_monthly_habits()
+        self._drop_monthly_period()
 
-    def _allow_monthly_habits(self) -> None:
-        """Rebuild an older habits table so monthly habits can be saved.
+    def _drop_monthly_period(self) -> None:
+        """Rebuild a habits table that still allows a monthly period.
 
         ``CREATE TABLE IF NOT EXISTS`` leaves a database that was created
-        before monthly tracking alone. SQLite cannot change a CHECK
+        while monthly was a habit period. SQLite cannot change a CHECK
         constraint in place, so the table is copied when its definition
-        does not mention ``monthly``. Completions stay, because foreign
+        mentions ``monthly``. A monthly row is saved as weekly so the
+        stricter check can be applied. Completions stay, because foreign
         keys are switched off only for this copy.
         """
         conn = self._require_connection()
         row = conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'habits'"
         ).fetchone()
-        if row is None or "monthly" in row["sql"]:
+        if row is None or "monthly" not in row["sql"]:
             return
         conn.execute("PRAGMA foreign_keys = OFF")
+        conn.execute(
+            "UPDATE habits SET periodicity = 'weekly' WHERE periodicity = 'monthly'"
+        )
         conn.executescript(
             """
             CREATE TABLE habits_new (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 name TEXT NOT NULL,
-                periodicity TEXT NOT NULL CHECK (periodicity IN ('daily', 'weekly', 'monthly')),
+                periodicity TEXT NOT NULL CHECK (periodicity IN ('daily', 'weekly')),
                 created_at TEXT NOT NULL,
                 is_active INTEGER NOT NULL DEFAULT 1
             );

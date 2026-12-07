@@ -112,8 +112,8 @@ def test_summary_lists_each_habit(db, test_user) -> None:
     assert by_name["Shopping"]["streak"] == 1
 
 
-def test_monthly_total_stays_inside_the_calendar_month(db, test_user) -> None:
-    tracker, habit = _habit(db, test_user["id"], "Budget", "monthly")
+def test_month_window_stays_inside_the_calendar_month(db, test_user) -> None:
+    tracker, habit = _habit(db, test_user["id"], "Budget", "weekly")
     tracker.log_completion(test_user["id"], habit.id, 20, timestamp="2025-12-31T18:00:00")
     tracker.log_completion(test_user["id"], habit.id, 30, timestamp="2026-01-02T18:00:00")
     tracker.log_completion(test_user["id"], habit.id, 15, timestamp="2026-01-20T18:00:00")
@@ -126,25 +126,10 @@ def test_monthly_total_stays_inside_the_calendar_month(db, test_user) -> None:
     assert analytics.total_time(habit, "monthly", date(2026, 2, 1)) == 40
 
 
-def test_monthly_streak_steps_back_one_calendar_month(db, test_user) -> None:
-    tracker, habit = _habit(db, test_user["id"], "Budget", "monthly")
-    tracker.log_completion(test_user["id"], habit.id, 10, timestamp="2025-11-15T18:00:00")
-    tracker.log_completion(test_user["id"], habit.id, 10, timestamp="2025-12-01T18:00:00")
-    # January is missed.
-    tracker.log_completion(test_user["id"], habit.id, 10, timestamp="2026-02-10T18:00:00")
-    tracker.log_completion(test_user["id"], habit.id, 10, timestamp="2026-03-31T18:00:00")
-
-    analytics = tracker.analytics
-    assert analytics.streak(habit, date(2026, 3, 31)) == 2
-    assert analytics.streak(habit, date(2025, 12, 20)) == 2
-    # The current month was missed, so the streak is 0.
-    assert analytics.streak(habit, date(2026, 1, 10)) == 0
-
-
 def test_overview_measures_every_habit_on_the_same_periods(db, test_user) -> None:
     tracker, exercise = _habit(db, test_user["id"], "Exercise", "daily")
     budget = tracker.create_habit(
-        test_user["id"], "Budget", "monthly", created_at="2025-12-01T08:00:00"
+        test_user["id"], "Budget", "weekly", created_at="2025-12-01T08:00:00"
     )
     tracker.log_completion(test_user["id"], exercise.id, 10, timestamp="2026-01-02T10:00:00")
     tracker.log_completion(test_user["id"], exercise.id, 20, timestamp="2026-01-06T10:00:00")
@@ -164,7 +149,7 @@ def test_overview_measures_every_habit_on_the_same_periods(db, test_user) -> Non
 def test_lacking_this_week_lists_habits_with_no_minutes(db, test_user) -> None:
     tracker, exercise = _habit(db, test_user["id"], "Exercise", "daily")
     budget = tracker.create_habit(
-        test_user["id"], "Budget", "monthly", created_at="2025-12-01T08:00:00"
+        test_user["id"], "Budget", "weekly", created_at="2025-12-01T08:00:00"
     )
     tracker.log_completion(
         test_user["id"], exercise.id, 20, timestamp="2026-01-06T10:00:00"

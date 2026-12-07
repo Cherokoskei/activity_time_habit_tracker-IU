@@ -37,7 +37,7 @@ class HabitTracker:
         Arguments:
             user_id: Owner. The habit is visible only to this account.
             name: Label. Must not be empty.
-            periodicity: ``"daily"``, ``"weekly"`` or ``"monthly"``.
+            periodicity: ``"daily"`` or ``"weekly"``.
             created_at: ISO timestamp. Leave this empty in the app so
                 the stamp is taken from the clock. Tests pass a fixed
                 value. It is not a default argument, because defaults
@@ -48,7 +48,8 @@ class HabitTracker:
             The saved Habit, including its new id.
 
         Raises:
-            ValueError: If the name, periodicity or user is not valid.
+            ValueError: If the name, periodicity or user is not valid, or
+                this user already has a habit with the same name.
         """
         self._require_user(user_id)
         if created_at is None:
@@ -59,6 +60,7 @@ class HabitTracker:
             created_at=created_at,
             user_id=user_id,
         )
+        self._require_unused_name(user_id, habit.name)
         habit_id = self._database.insert(
             "habits",
             {
@@ -97,8 +99,9 @@ class HabitTracker:
 
         Raises:
             ValueError: If the habit is not this user's, the name is
-                empty, the entry does not belong to the habit, or the
-                minutes are not a positive whole number.
+                empty or already used by another of this user's habits,
+                the entry does not belong to the habit, or the minutes
+                are not a positive whole number.
         """
         habit = self._owned_habit(user_id, habit_id)
         if name is None and completion_id is None:
@@ -106,6 +109,7 @@ class HabitTracker:
 
         if name is not None:
             habit.rename(name)
+            self._require_unused_name(user_id, habit.name, ignore_habit_id=habit_id)
             self._database.update(
                 "habits",
                 {"name": habit.name},
@@ -280,6 +284,90 @@ class HabitTracker:
         """
         return self.analytics.lacking_this_week(user, reference)
 
+    def habits_by_periodicity(self, user: User, periodicity: str) -> list[Habit]:
+        """This user's habits that are daily or weekly.
+
+        Arguments:
+            user: Logged-in account.
+            periodicity: ``"daily"`` or ``"weekly"``.
+
+        Returns:
+            The matching habits. See ``Analytics.habits_by_periodicity``.
+        """
+        return self.analytics.habits_by_periodicity(user, periodicity)
+
+    def longest_streak_all(
+        self,
+        user: User,
+        reference: date | None = None,
+    ) -> tuple[Habit, int] | None:
+        """The habit with the longest streak, or None without habits.
+
+        Arguments:
+            user: Logged-in account.
+            reference: Last date that may count. Empty means all history.
+
+        Returns:
+            ``(habit, streak)``. See ``Analytics.longest_streak_all``.
+        """
+        return self.analytics.longest_streak_all(user, reference)
+
+    def longest_streaks_by_habit(
+        self,
+        user: User,
+        reference: date | None = None,
+    ) -> list[tuple[Habit, int]]:
+        """Every habit with its longest streak, longest first.
+
+        Arguments:
+            user: Logged-in account.
+            reference: Last date that may count. Empty means all history.
+
+        Returns:
+            ``(habit, streak)`` rows. See ``Analytics.longest_streaks_by_habit``.
+        """
+        return self.analytics.longest_streaks_by_habit(user, reference)
+
+    def struggled_last_month(
+        self,
+        user: User,
+        reference: date | None = None,
+    ) -> list[tuple[Habit, int, int]]:
+        """Missed periods per habit in the previous calendar month.
+
+        Arguments:
+            user: Logged-in account.
+            reference: Date treated as today. The GUI leaves this empty.
+
+        Returns:
+            ``(habit, missed, total)`` rows, most missed first.
+        """
+        return self.analytics.struggled_last_month(user, reference)
+
+    def activity_insight(
+        self,
+        user: User,
+        habit_id: int,
+        reference: date | None = None,
+    ) -> dict:
+        """Best point and weak point of one of this user's habits.
+
+        Arguments:
+            user: Logged-in account.
+            habit_id: Habit to look at. It must belong to this user.
+            reference: Date treated as today. The GUI leaves this empty.
+
+        Returns:
+            See ``Analytics.activity_insight``.
+
+        Raises:
+            ValueError: If the user is not saved or does not own the habit.
+        """
+        if user.id is None:
+            raise ValueError("User has not been saved.")
+        habit = self._owned_habit(user.id, habit_id)
+        return self.analytics.activity_insight(habit, reference)
+
     def export_csv(self, user: User, file_path: str) -> int:
         """Write this user's habits and time entries to a CSV file.
 
@@ -328,6 +416,35 @@ class HabitTracker:
                     )
                     written += 1
         return written
+
+    def _require_unused_name(
+        self,
+        user_id: int,
+        name: str,
+        ignore_habit_id: int | None = None,
+    ) -> None:
+        """Reject a name this user already uses, ignoring capital letters.
+
+        Two habits with the same name would look identical on the
+        dashboard and make the progress table hard to read.
+
+        Arguments:
+            user_id: Owner whose habits are checked.
+            name: Cleaned name that is about to be saved.
+            ignore_habit_id: Habit being renamed, so it does not clash
+                with its own current name.
+
+        Raises:
+            ValueError: If another habit of this user has the same name.
+        """
+        wanted = name.casefold()
+        rows = self._database.query(
+            "SELECT id, name FROM habits WHERE user_id = ?",
+            (user_id,),
+        )
+        for row in rows:
+            if row["id"] != ignore_habit_id and row["name"].casefold() == wanted:
+                raise ValueError(f"You already have a habit called '{row['name']}'.")
 
     def _require_user(self, user_id: int) -> None:
         """Fail clearly when the account id is not in the database."""
